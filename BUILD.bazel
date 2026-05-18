@@ -173,8 +173,8 @@ exports_files(glob(
 # gazelle:exclude comp/logs-library/sender
 # gazelle:exclude comp/logs/adscheduler/fx
 # gazelle:exclude comp/logs/adscheduler/impl
-# gazelle:exclude comp/logs/agent/agentimpl
 # gazelle:exclude comp/logs/agent/flare
+# gazelle:exclude comp/logs/agent/impl
 # gazelle:exclude comp/logs/streamlogs/fx
 # gazelle:exclude comp/logs/streamlogs/impl
 # gazelle:exclude comp/metadata/clusteragent/fx
