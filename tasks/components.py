@@ -127,7 +127,6 @@ components_classic_style = [
     'comp/forwarder/eventplatformreceiver/eventplatformreceiverimpl',
     'comp/forwarder/orchestrator/orchestratorimpl',
     'comp/logs/adscheduler/adschedulerimpl',
-    'comp/logs/agent/agentimpl',
     'comp/metadata/host/hostimpl',
     'comp/metadata/inventorychecks/inventorychecksimpl',
     'comp/metadata/inventoryhost/inventoryhostimpl',
@@ -180,6 +179,7 @@ components_missing_implementation_folder = [
 ]
 
 ignore_fx_import = [
+    "comp/logs/agent",
     "comp/otelcol/logsagentpipeline",
     "comp/core/workloadmeta",
     "comp/rdnsquerier",
@@ -188,6 +188,7 @@ ignore_fx_import = [
 ]
 
 ignore_provide_component_constructor_missing = [
+    "comp/logs/agent",
     "comp/otelcol/logsagentpipeline",
     "comp/core/workloadmeta",
     "comp/trace/agent",
