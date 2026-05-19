@@ -213,6 +213,58 @@ func getConnectionStats(t *testing.T, cnx *aggregator.ConnectionsAggregator, por
 	return stats
 }
 
+// dumpAllConnections logs a port-bucketed summary of every connection that
+// fakeintake currently knows about. Use this when a test assertion about
+// specific ports fails to distinguish "USM saw connections under unexpected
+// ports/addresses" from "USM saw nothing at all".
+func dumpAllConnections(t *testing.T, cnx *aggregator.ConnectionsAggregator) {
+	t.Helper()
+	if cnx == nil {
+		t.Log("dumpAllConnections: nil aggregator")
+		return
+	}
+	rPortCounts := map[int32]int{}
+	lPortCounts := map[int32]int{}
+	pidCounts := map[int32]int{}
+	total := 0
+	cnx.ForeachConnection(func(conn *agentmodel.Connection, _ *agentmodel.CollectorConnections, _ string) {
+		total++
+		rPortCounts[conn.Raddr.Port]++
+		lPortCounts[conn.Laddr.Port]++
+		pidCounts[conn.Pid]++
+	})
+	t.Logf("fakeintake connections dump: total=%d raddrPorts=%v laddrPorts=%v pids=%v",
+		total, rPortCounts, lPortCounts, pidCounts)
+}
+
+// dumpWindowsSocketState executes a few netstat-equivalent PowerShell
+// commands on the remote host and logs their output. Use this to confirm
+// whether the OS-level sockets exist for the test ports independently of
+// what USM/NPM reports.
+func dumpWindowsSocketState(t *testing.T, host *components.RemoteHost, ports []int) {
+	t.Helper()
+	portList := make([]string, 0, len(ports))
+	for _, p := range ports {
+		portList = append(portList, fmt.Sprintf("%d", p))
+	}
+	portsExpr := strings.Join(portList, ",")
+	cmds := []struct {
+		label string
+		cmd   string
+	}{
+		{"listening", `Get-NetTCPConnection -State Listen | Where-Object {$_.LocalPort -in ` + portsExpr + `} | Select-Object LocalAddress,LocalPort,OwningProcess | Format-Table -AutoSize | Out-String`},
+		{"established", `Get-NetTCPConnection -State Established | Where-Object {$_.LocalPort -in ` + portsExpr + ` -or $_.RemotePort -in ` + portsExpr + `} | Group-Object RemotePort | Select-Object Name,Count | Format-Table -AutoSize | Out-String`},
+	}
+	for _, c := range cmds {
+		out, err := host.Execute(c.cmd)
+		if err != nil {
+			t.Logf("dumpWindowsSocketState[%s] failed: %v", c.label, err)
+			continue
+		}
+		t.Logf("dumpWindowsSocketState[%s]:\n%s", c.label, strings.TrimSpace(out))
+	}
+}
+
 // assertTaggedConnectionsOnPort asserts that at least minConns connections were captured
 // on a specific port, that none are untagged, and that no connections are missing any
 // required tag prefix.
