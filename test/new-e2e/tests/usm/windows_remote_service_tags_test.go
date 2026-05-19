@@ -64,7 +64,7 @@ func (s *windowsUSMSuite) SetupSuite() {
 	host := s.Env().RemoteHost
 
 	s.setupIISSites(host)
-	s.setupPythonServers(host)
+	s.setupHTTPListeners(host)
 	s.restartAgent(host)
 	waitForConnectionsPipeline(s.T(), s.Env().FakeIntake.Client())
 }
@@ -87,18 +87,18 @@ func (s *windowsUSMSuite) setupIISSites(host *components.RemoteHost) {
 	}
 }
 
-func (s *windowsUSMSuite) setupPythonServers(host *components.RemoteHost) {
-	pythonExe := `C:\Program Files\Datadog\Datadog Agent\embedded3\python.exe`
-	out, _ := host.Execute(`Test-Path "` + pythonExe + `"`)
-	require.Contains(s.T(), out, "True", "embedded Python not found at %s", pythonExe)
-
+// setupHTTPListeners writes a System.Net.HttpListener-based PowerShell server
+// and starts one instance per port via WMI. HttpListener sits on top of
+// HTTP.sys, which is what Windows USM monitors — required for USM to see
+// these connections.
+func (s *windowsUSMSuite) setupHTTPListeners(host *components.RemoteHost) {
 	host.MustExecute(`New-Item -ItemType Directory -Force -Path C:\temp | Out-Null`)
-	_, err := host.WriteFile(`C:\temp\httpserver.py`, []byte(httpServerScript))
-	require.NoError(s.T(), err, "failed to write HTTP server script")
+	_, err := host.WriteFile(`C:\temp\httplistener.ps1`, []byte(httpListenerScript))
+	require.NoError(s.T(), err, "failed to write HTTP listener script")
 
 	for _, port := range []string{"8083", "8084"} {
-		out, err = host.Execute(`$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{` +
-			`CommandLine='"` + pythonExe + `" C:\temp\httpserver.py ` + port + `'}; ` +
+		out, err := host.Execute(`$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{` +
+			`CommandLine='powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\temp\httplistener.ps1 ` + port + `'}; ` +
 			`Write-Output "port` + port + `: pid=$($r.ProcessId) rc=$($r.ReturnValue)"`)
 		require.NoError(s.T(), err, "WMI process creation failed for port %s", port)
 		require.Contains(s.T(), out, "rc=0", "WMI process creation returned non-zero for port %s", port)
