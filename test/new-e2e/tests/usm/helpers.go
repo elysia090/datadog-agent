@@ -69,8 +69,7 @@ ThreadingHTTPServer(("0.0.0.0", int(sys.argv[1])), H).serve_forever()
 // httpListenerScript is a PowerShell HTTP/1.1 server built on
 // System.Net.HttpListener. On Windows HttpListener sits on top of HTTP.sys —
 // the ETW provider USM hooks for HTTP capture — so connections to this server
-// are observable by USM in the same way IIS traffic is, unlike a raw-socket
-// Python server.
+// are observable by USM in the same way IIS traffic is.
 //
 // Usage: powershell.exe -ExecutionPolicy Bypass -File httplistener.ps1 <port>
 const httpListenerScript = `param([int]$port)
