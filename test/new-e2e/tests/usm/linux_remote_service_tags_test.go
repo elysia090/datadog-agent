@@ -52,13 +52,17 @@ func (s *pythonRemoteTagsLinuxSuite) SetupSuite() {
 	// Write and start socket-based HTTP servers on ports 8081 and 8082.
 	_, err = host.WriteFile("/tmp/httpserver.py", []byte(httpServerScript))
 	require.NoError(s.T(), err, "failed to write HTTP server script")
-	// Wrap the server in `bash -c 'ulimit -n 16384 && ...'` so the listening
-	// process inherits a high FD limit. The default soft limit (~1024) gets
-	// exhausted once the load-gen client opens enough concurrent connections,
-	// at which point accept() returns EMFILE and the client wedges with no
-	// timeout — turning the test into a multi-hour hang.
-	host.MustExecute("bash -c 'ulimit -n 16384 && nohup python3 /tmp/httpserver.py 8081 > /tmp/http8081.log 2>&1 </dev/null &'")
-	host.MustExecute("bash -c 'ulimit -n 16384 && nohup python3 /tmp/httpserver.py 8082 > /tmp/http8082.log 2>&1 </dev/null &'")
+	// Raise the FD limit on the server process — the default soft limit
+	// (~1024) gets exhausted once the load-gen client opens enough concurrent
+	// connections, at which point accept() returns EMFILE and the client
+	// wedges with no timeout — turning the test into a multi-hour hang.
+	//
+	// `&` is kept at the OUTER level (not inside `bash -c '...'`) so the SSH
+	// session sees the background marker on the foreground command and
+	// returns immediately. With `bash -c '... &'` the SSH-spawned shell can
+	// instead wait on the bash subshell, hanging the test indefinitely.
+	host.MustExecute("nohup bash -c 'ulimit -n 16384 && exec python3 /tmp/httpserver.py 8081' > /tmp/http8081.log 2>&1 </dev/null &")
+	host.MustExecute("nohup bash -c 'ulimit -n 16384 && exec python3 /tmp/httpserver.py 8082' > /tmp/http8082.log 2>&1 </dev/null &")
 
 	waitForHTTPServer(s.T(), host, `python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:%d/')"`, 8081)
 	waitForHTTPServer(s.T(), host, `python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:%d/')"`, 8082)
