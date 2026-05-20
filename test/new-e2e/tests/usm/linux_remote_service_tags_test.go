@@ -81,7 +81,7 @@ func (s *pythonRemoteTagsLinuxSuite) TestPythonRemoteServiceTags() {
 	t := s.T()
 	host := s.Env().RemoteHost
 
-	const requestsPerPort = 1000
+	const requestsPerPort = 4000
 	sendPythonHTTPRequests(host, "python3", requestsPerPort)
 	fetchAndAssertTaggedConnections(t, s.Env().FakeIntake.Client(), "python", 8081, 8082, requestsPerPort)
 }
