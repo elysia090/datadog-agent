@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
-	"github.com/DataDog/datadog-agent/test/fakeintake/aggregator"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentparams"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/resources/aws"
@@ -107,10 +106,6 @@ func (s *windowsUSMSuite) setupHTTPListeners(host *components.RemoteHost) {
 
 	waitForHTTPServer(s.T(), host, "Invoke-WebRequest -UseBasicParsing http://localhost:%d/", 8083)
 	waitForHTTPServer(s.T(), host, "Invoke-WebRequest -UseBasicParsing http://localhost:%d/", 8084)
-
-	// Diagnostic: log the listening sockets so CI output records the
-	// HttpListener PID + that the port is actually bound before tests run.
-	dumpWindowsSocketState(s.T(), host, []int{8083, 8084})
 }
 
 // restartAgent stops and starts the agent so system-probe's IIS ETW provider
@@ -200,51 +195,5 @@ func (s *windowsUSMSuite) TestHTTPRemoteServiceTags() {
 	sendWindowsKeepAliveRequestsToPort(host, 8083, requestsPerPort, 20)
 	sendWindowsKeepAliveRequestsToPort(host, 8084, requestsPerPort, 20)
 
-	// Snapshot OS-level sockets right after the request batch — confirms
-	// the kernel did see established connections to our HttpListener,
-	// independent of what USM/NPM reports.
-	dumpWindowsSocketState(t, host, []int{8083, 8084})
-
-	var stats connectionStats
-	var lastCnx *aggregator.ConnectionsAggregator
-	deadline := time.Now().Add(120 * time.Second)
-	for time.Now().Before(deadline) {
-		cnx, err := s.Env().FakeIntake.Client().GetConnections()
-		if err == nil && cnx != nil {
-			lastCnx = cnx
-			stats = getConnectionStats(t, cnx, []int32{8083, 8084}, "process_context:")
-			if stats.connsByPort[8083] >= requestsPerPort && stats.connsByPort[8084] >= requestsPerPort &&
-				stats.untaggedByPort[8083] == 0 && stats.untaggedByPort[8084] == 0 {
-				break
-			}
-		}
-		time.Sleep(5 * time.Second)
-	}
-
-	pass := stats.connsByPort[8083] >= requestsPerPort && stats.connsByPort[8084] >= requestsPerPort &&
-		stats.untaggedByPort[8083] == 0 && stats.untaggedByPort[8084] == 0
-	if !pass {
-		// Give the agent one more flush window before declaring failure —
-		// system-probe payloads can arrive late after a connection burst.
-		t.Log("initial 120s poll window expired; sleeping 60s and re-checking once before failing")
-		time.Sleep(60 * time.Second)
-		if cnx, err := s.Env().FakeIntake.Client().GetConnections(); err == nil && cnx != nil {
-			lastCnx = cnx
-			stats = getConnectionStats(t, cnx, []int32{8083, 8084}, "process_context:")
-			pass = stats.connsByPort[8083] >= requestsPerPort && stats.connsByPort[8084] >= requestsPerPort &&
-				stats.untaggedByPort[8083] == 0 && stats.untaggedByPort[8084] == 0
-		}
-	}
-	if !pass {
-		// On failure, dump everything fakeintake saw and the current
-		// kernel socket state. This distinguishes "NPM never saw the
-		// connections" from "NPM saw them under different ports/PIDs".
-		dumpAllConnections(t, lastCnx)
-		dumpWindowsSocketState(t, host, []int{8083, 8084})
-	}
-	require.True(t, pass, "http: timed out waiting for tagged connections on both ports (8083: %d/%d untagged, 8084: %d/%d untagged)",
-		stats.untaggedByPort[8083], stats.connsByPort[8083], stats.untaggedByPort[8084], stats.connsByPort[8084])
-
-	assertTaggedConnectionsOnPort(t, stats, "http", 8083, requestsPerPort)
-	assertTaggedConnectionsOnPort(t, stats, "http", 8084, requestsPerPort)
+	fetchAndAssertTaggedConnections(t, s.Env().FakeIntake.Client(), "http", 8083, 8084, requestsPerPort)
 }
