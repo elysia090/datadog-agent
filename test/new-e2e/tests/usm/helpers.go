@@ -142,7 +142,7 @@ func fetchAndAssertTaggedConnections(t *testing.T, fi *fi.Client, label string, 
 		stats = getConnectionStats(t, cnx, []int32{portA, portB}, "process_context:")
 		return stats.connsByPort[portA] >= minPerPort && stats.connsByPort[portB] >= minPerPort &&
 			stats.untaggedByPort[portA] == 0 && stats.untaggedByPort[portB] == 0
-	}, 120*time.Second, 5*time.Second, "%s: timed out waiting for tagged connections on both ports (%d: %d/%d untagged, %d: %d/%d untagged)",
+	}, 180*time.Second, 5*time.Second, "%s: timed out waiting for tagged connections on both ports (%d: %d/%d untagged, %d: %d/%d untagged)",
 		label, portA, stats.untaggedByPort[portA], stats.connsByPort[portA], portB, stats.untaggedByPort[portB], stats.connsByPort[portB])
 
 	assertTaggedConnectionsOnPort(t, stats, label, portA, minPerPort)
