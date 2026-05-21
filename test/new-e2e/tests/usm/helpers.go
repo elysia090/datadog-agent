@@ -7,6 +7,7 @@ package usm
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -213,6 +214,109 @@ func getConnectionStats(t *testing.T, cnx *aggregator.ConnectionsAggregator, por
 	})
 
 	return stats
+}
+
+// dumpAllConnections logs a port-bucketed summary of every connection that
+// fakeintake currently knows about. Use this on failure to distinguish "USM
+// saw nothing at all" from "USM saw the connections under unexpected
+// ports/PIDs/addresses" (e.g. NAT, host-net pod, agent capturing under a
+// different PID than the load-gen target).
+func dumpAllConnections(t *testing.T, cnx *aggregator.ConnectionsAggregator) {
+	t.Helper()
+	if cnx == nil {
+		t.Log("dumpAllConnections: nil aggregator (fakeintake returned no payload)")
+		return
+	}
+	rPortCounts := map[int32]int{}
+	lPortCounts := map[int32]int{}
+	pidCounts := map[int32]int{}
+	total := 0
+	cnx.ForeachConnection(func(conn *agentmodel.Connection, _ *agentmodel.CollectorConnections, _ string) {
+		total++
+		rPortCounts[conn.Raddr.Port]++
+		lPortCounts[conn.Laddr.Port]++
+		pidCounts[conn.Pid]++
+	})
+	t.Logf("dumpAllConnections: total=%d raddrPorts=%v laddrPorts=%v pids=%v",
+		total, rPortCounts, lPortCounts, pidCounts)
+}
+
+// dumpWindowsSocketState runs Get-NetTCPConnection on the remote host to show
+// which sockets the kernel itself sees on the given ports. Use this to
+// distinguish "no traffic happened" (sockets missing/empty) from "traffic
+// happened but USM didn't capture it" (kernel shows established sockets that
+// fakeintake doesn't).
+func dumpWindowsSocketState(t *testing.T, host *components.RemoteHost, ports []int) {
+	t.Helper()
+	portList := make([]string, 0, len(ports))
+	for _, p := range ports {
+		portList = append(portList, strconv.Itoa(p))
+	}
+	portsExpr := strings.Join(portList, ",")
+	cmds := []struct {
+		label string
+		cmd   string
+	}{
+		{"listening", `Get-NetTCPConnection -State Listen | Where-Object {$_.LocalPort -in ` + portsExpr + `} | Select-Object LocalAddress,LocalPort,OwningProcess | Format-Table -AutoSize | Out-String`},
+		{"established", `Get-NetTCPConnection -State Established | Where-Object {$_.LocalPort -in ` + portsExpr + ` -or $_.RemotePort -in ` + portsExpr + `} | Group-Object RemotePort | Select-Object Name,Count | Format-Table -AutoSize | Out-String`},
+		{"timewait-count", `(Get-NetTCPConnection -State TimeWait | Where-Object {$_.RemotePort -in ` + portsExpr + `}).Count`},
+	}
+	for _, c := range cmds {
+		out, err := host.Execute(c.cmd)
+		if err != nil {
+			t.Logf("dumpWindowsSocketState[%s] failed: %v", c.label, err)
+			continue
+		}
+		t.Logf("dumpWindowsSocketState[%s]:\n%s", c.label, strings.TrimSpace(out))
+	}
+}
+
+// dumpHTTPSysState dumps HTTP.sys-level diagnostics that matter specifically
+// for the System-PID HttpListener path that USM hooks via ETW. If USM is
+// blind to HttpListener traffic, the most useful signals are:
+//   - URL ACL bindings (`netsh http show urlacl`) — to confirm the listener
+//     actually registered with HTTP.sys at the right URL
+//   - HTTP.sys service state (`netsh http show servicestate`) — to confirm
+//     the HTTP.sys driver is healthy and shows our request queue
+func dumpHTTPSysState(t *testing.T, host *components.RemoteHost) {
+	t.Helper()
+	cmds := []struct {
+		label string
+		cmd   string
+	}{
+		{"urlacl", `netsh http show urlacl | Out-String`},
+		{"servicestate", `netsh http show servicestate view=requestq | Out-String`},
+	}
+	for _, c := range cmds {
+		out, err := host.Execute(c.cmd)
+		if err != nil {
+			t.Logf("dumpHTTPSysState[%s] failed: %v", c.label, err)
+			continue
+		}
+		t.Logf("dumpHTTPSysState[%s]:\n%s", c.label, strings.TrimSpace(out))
+	}
+}
+
+// dumpAgentUSMStatus prints the system-probe section of `agent status` so we
+// can see the USM module's reported errors, enabled protocols, and traffic
+// counters at the point of failure.
+func dumpAgentUSMStatus(t *testing.T, host *components.RemoteHost) {
+	t.Helper()
+	out, err := host.Execute(`& "C:\Program Files\Datadog\Datadog Agent\bin\agent.exe" "status" 2>&1 | Out-String`)
+	if err != nil {
+		t.Logf("dumpAgentUSMStatus: agent.exe status failed: %v\n%s", err, out)
+		return
+	}
+	// Trim to the system-probe / USM section to keep the log focused.
+	start := strings.Index(out, "system-probe")
+	if start < 0 {
+		start = strings.Index(out, "System Probe")
+	}
+	if start < 0 {
+		t.Logf("dumpAgentUSMStatus: full agent status (no system-probe marker found):\n%s", strings.TrimSpace(out))
+		return
+	}
+	t.Logf("dumpAgentUSMStatus (system-probe section onwards):\n%s", strings.TrimSpace(out[start:]))
 }
 
 // assertTaggedConnectionsOnPort asserts that at least minConns connections were captured

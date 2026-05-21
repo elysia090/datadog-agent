@@ -189,11 +189,40 @@ func (s *windowsUSMSuite) TestHTTPRemoteServiceTags() {
 	t := s.T()
 	host := s.Env().RemoteHost
 
+	// Dump diagnostics on failure to distinguish failure modes:
+	//   - "no connections in fakeintake" + "no Established sockets in kernel" → kernel/listener never saw traffic
+	//   - "no connections in fakeintake" + "Established sockets in kernel" → USM didn't capture (HTTP.sys/ETW path broken)
+	//   - "connections in fakeintake under different port/PID" → captured but classified differently
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		t.Log("---- TestHTTPRemoteServiceTags failure diagnostics ----")
+		dumpWindowsSocketState(t, host, []int{8083, 8084})
+		dumpHTTPSysState(t, host)
+		dumpAgentUSMStatus(t, host)
+		if cnx, err := s.Env().FakeIntake.Client().GetConnections(); err == nil {
+			dumpAllConnections(t, cnx)
+		} else {
+			t.Logf("failure dump: GetConnections err: %v", err)
+		}
+	})
+
 	s.Env().FakeIntake.Client().FlushServerAndResetAggregators()
+
+	// Baseline: record the HttpListener PIDs and HTTP.sys URL bindings so
+	// the failure dumps below have something to diff against.
+	dumpWindowsSocketState(t, host, []int{8083, 8084})
+	dumpHTTPSysState(t, host)
 
 	const requestsPerPort = 4000
 	sendWindowsKeepAliveRequestsToPort(host, 8083, requestsPerPort, 20)
 	sendWindowsKeepAliveRequestsToPort(host, 8084, requestsPerPort, 20)
+
+	// Snapshot kernel socket state immediately after the request burst so we
+	// can prove (in logs) the kernel did see the connections — separating
+	// "client never connected" from "USM didn't capture".
+	dumpWindowsSocketState(t, host, []int{8083, 8084})
 
 	fetchAndAssertTaggedConnections(t, s.Env().FakeIntake.Client(), "http", 8083, 8084, requestsPerPort)
 }
